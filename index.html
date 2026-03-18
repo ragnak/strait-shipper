@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>STRAIT SHIPPER v1.0</title>
+<style>
+  /* ── Reset & Base ─────────────────────────────────────── */
+  *, *::before, *::after {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #1a1a2e;
+    font-family: 'MS Sans Serif', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    font-size: 11px;
+    color: #000;
+    user-select: none;
+  }
+
+  /* ── Win95 Utility Classes ────────────────────────────── */
+  .raised {
+    border: 2px solid;
+    border-color: #fff #808080 #808080 #fff;
+  }
+
+  .sunken {
+    border: 2px solid;
+    border-color: #808080 #fff #fff #808080;
+  }
+
+  .raised-thin {
+    border: 1px solid;
+    border-color: #fff #808080 #808080 #fff;
+  }
+
+  .sunken-thin {
+    border: 1px solid;
+    border-color: #808080 #fff #fff #808080;
+  }
+
+  /* ── App Shell ────────────────────────────────────────── */
+  #app {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    align-items: center;
+  }
+
+  /* ── Title Bar ────────────────────────────────────────── */
+  #titlebar {
+    width: 100%;
+    background: linear-gradient(90deg, #000080, #1084d0);
+    padding: 2px 4px;
+    display: flex;
+    align-items: center;
+    height: 22px;
+    flex-shrink: 0;
+  }
+
+  #titlebar span {
+    color: #fff;
+    font-weight: bold;
+    font-size: 12px;
+    font-family: 'Courier New', monospace;
+    letter-spacing: 1px;
+  }
+
+  /* ── Toolbar ──────────────────────────────────────────── */
+  #toolbar {
+    width: 100%;
+    background: #c0c0c0;
+    padding: 4px 6px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    border-bottom: 2px solid;
+    border-bottom-color: #808080;
+  }
+
+  #toolbar .separator {
+    width: 2px;
+    height: 22px;
+    border-left: 1px solid #808080;
+    border-right: 1px solid #fff;
+    margin: 0 2px;
+  }
+
+  #toolbar label {
+    font-size: 11px;
+    font-family: 'MS Sans Serif', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  }
+
+  /* ── Win95 Combobox (Difficulty Select) ───────────────── */
+  #difficulty {
+    font-family: 'MS Sans Serif', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    font-size: 11px;
+    background: #fff;
+    border: 2px solid;
+    border-color: #808080 #fff #fff #808080;
+    padding: 1px 2px;
+    outline: none;
+    height: 22px;
+    cursor: pointer;
+    -webkit-appearance: none;
+    appearance: none;
+    padding-right: 18px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect width='16' height='16' fill='%23c0c0c0'/%3E%3Crect x='1' y='1' width='14' height='14' fill='%23c0c0c0' stroke='%23fff' stroke-width='1'/%3E%3Crect x='1' y='1' width='15' height='15' fill='none' stroke='%23808080' stroke-width='1'/%3E%3Cpolygon points='4,6 12,6 8,11' fill='%23000'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0 center;
+  }
+
+  /* ── LED-style Counter Panels ─────────────────────────── */
+  .led-panel {
+    background: #000;
+    border: 2px solid;
+    border-color: #808080 #fff #fff #808080;
+    padding: 2px 4px;
+    min-width: 56px;
+    height: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    font-family: 'Courier New', monospace;
+    font-size: 16px;
+    font-weight: bold;
+    color: #ff0000;
+    letter-spacing: 2px;
+  }
+
+  /* ── Win95 Button ─────────────────────────────────────── */
+  #btn-new-game {
+    font-family: 'MS Sans Serif', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    font-size: 11px;
+    background: #c0c0c0;
+    border: 2px solid;
+    border-color: #fff #808080 #808080 #fff;
+    padding: 2px 12px;
+    height: 22px;
+    cursor: pointer;
+    outline: none;
+    white-space: nowrap;
+  }
+
+  #btn-new-game:active {
+    border-color: #808080 #fff #fff #808080;
+    padding: 3px 11px 1px 13px;
+  }
+
+  /* ── Canvas Container (CRT Effect Wrapper) ────────────── */
+  #canvas-container {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 8px;
+    width: 100%;
+    position: relative;
+    filter: brightness(1.1) contrast(1.1);
+  }
+
+  /* ── Scanline Overlay ─────────────────────────────────── */
+  #canvas-container::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: repeating-linear-gradient(
+      to bottom,
+      transparent 0px,
+      transparent 1px,
+      rgba(0, 0, 0, 0.15) 1px,
+      rgba(0, 0, 0, 0.15) 2px
+    );
+    pointer-events: none;
+    z-index: 10;
+  }
+
+  /* ── Vignette Overlay ─────────────────────────────────── */
+  #canvas-container::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: radial-gradient(
+      ellipse at center,
+      transparent 60%,
+      rgba(0, 0, 0, 0.4) 100%
+    );
+    pointer-events: none;
+    z-index: 11;
+  }
+
+  /* ── Canvas ───────────────────────────────────────────── */
+  #game-canvas {
+    background: #0a2a4a;
+    border: 3px solid;
+    border-color: #808080 #fff #fff #808080;
+    image-rendering: pixelated;
+    z-index: 1;
+  }
+
+  /* ── Status Bar ───────────────────────────────────────── */
+  #statusbar {
+    width: 100%;
+    background: #c0c0c0;
+    border-top: 2px solid;
+    border-top-color: #808080;
+    padding: 2px 4px;
+    height: 20px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+  }
+
+  #statusbar .status-section {
+    border: 1px solid;
+    border-color: #808080 #fff #fff #808080;
+    padding: 0 4px;
+    height: 16px;
+    display: flex;
+    align-items: center;
+    font-size: 11px;
+  }
+</style>
+</head>
+<body>
+
+<div id="app">
+
+  <!-- Win95 Title Bar -->
+  <div id="titlebar">
+    <span>STRAIT SHIPPER v1.0</span>
+  </div>
+
+  <!-- Win95 Toolbar -->
+  <div id="toolbar">
+    <label for="difficulty">Difficulty:</label>
+    <select id="difficulty">
+      <option value="easy">Easy</option>
+      <option value="medium" selected>Medium</option>
+      <option value="hard">Hard</option>
+    </select>
+
+    <div class="separator"></div>
+
+    <label>Mines:</label>
+    <div id="mine-counter" class="led-panel">000</div>
+
+    <div class="separator"></div>
+
+    <label>Time:</label>
+    <div id="timer" class="led-panel">000</div>
+
+    <div class="separator"></div>
+
+    <button id="btn-new-game">New Game</button>
+  </div>
+
+  <!-- CRT Canvas Area -->
+  <div id="canvas-container">
+    <canvas id="game-canvas" width="800" height="600"></canvas>
+  </div>
+
+  <!-- Win95 Status Bar -->
+  <div id="statusbar">
+    <div class="status-section">Ready</div>
+  </div>
+
+</div>
+
+<script>
+  // ── Canvas Auto-Resize ───────────────────────────────────
+  (function () {
+    const canvas = document.getElementById('game-canvas');
+    const container = document.getElementById('canvas-container');
+
+    function resizeCanvas() {
+      const rect = container.getBoundingClientRect();
+      const padding = 16;
+      const maxW = rect.width - padding;
+      const maxH = rect.height - padding;
+
+      // Maintain 4:3 aspect ratio
+      const aspect = 4 / 3;
+      let w = maxW;
+      let h = w / aspect;
+      if (h > maxH) {
+        h = maxH;
+        w = h * aspect;
+      }
+
+      canvas.width = Math.floor(w);
+      canvas.height = Math.floor(h);
+    }
+
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+  })();
+</script>
+
+</body>
+</html>
