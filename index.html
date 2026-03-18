@@ -563,6 +563,9 @@
   let timerSeconds = 0;
   let timerStarted = false;
 
+  // ── Difficulty Tracking ─────────────────────────────────────────
+  let currentDifficulty = difficultySelect.value;
+
   // ── Hover State ──────────────────────────────────────────────
   let hoverRow = -1;
   let hoverCol = -1;
@@ -661,7 +664,8 @@
 
   // ── Sampling & Rendering ────────────────────────────────────
   function sampleAndRender() {
-    const diff = DIFFICULTIES[difficultySelect.value] || DIFFICULTIES.medium;
+    currentDifficulty = difficultySelect.value;
+    const diff = DIFFICULTIES[currentDifficulty] || DIFFICULTIES.medium;
     const cols = diff.cols;
     const rows = diff.rows;
     currentCols = cols;
@@ -707,6 +711,31 @@
 
     // Initialize game after sampling
     initGame();
+  }
+
+  // ── Resize Canvas (no reinit) ─────────────────────────────────
+  function resizeCanvas() {
+    if (!bootComplete) return;
+    if (currentCols === 0 || currentRows === 0) return;
+
+    // Recalculate cell size based on new viewport
+    cellSize = Math.floor(
+      Math.min(
+        window.innerWidth * 0.9 / currentCols,
+        (window.innerHeight - 60) * 0.9 / currentRows
+      )
+    );
+    if (cellSize < 20) cellSize = 20;
+
+    // Resize canvas (this resets context state)
+    canvas.width = currentCols * cellSize;
+    canvas.height = currentRows * cellSize;
+
+    // Invalidate cached dither pattern (canvas resize resets context)
+    _ditherPattern = null;
+
+    // Re-render without reinitializing
+    render();
   }
 
   // ── Dither Pattern (built once, reused) ────────────────────
@@ -1002,7 +1031,7 @@
     hoverCol = -1;
 
     // Update status bar
-    document.getElementById('statusbar').querySelector('.status-section').textContent = 'Ready';
+    document.getElementById('statusbar').querySelector('.status-section').textContent = 'Navigate to the east side of the strait';
 
     // Initialize arrays
     hasMine = [];
@@ -1322,9 +1351,9 @@
     revealTile(row, col);
     SoundFX.reveal();
 
-    // Update status bar with position
+    // Update status bar with navigation info
     document.getElementById('statusbar').querySelector('.status-section').textContent =
-      'Position: (' + shipCol + ', ' + shipRow + ')';
+      'Navigate to the east side of the strait';
 
     render();
 
@@ -1390,6 +1419,15 @@
 
   // ── Difficulty Dropdown Handler ─────────────────────────────
   difficultySelect.addEventListener('change', function () {
+    // If a game is in progress (timer has started), confirm before resetting
+    if (timerStarted) {
+      if (!confirm('Changing difficulty will start a new game. Continue?')) {
+        // Revert to previous difficulty
+        difficultySelect.value = currentDifficulty;
+        return;
+      }
+    }
+    currentDifficulty = difficultySelect.value;
     sampleAndRender();
   });
 
@@ -1401,7 +1439,39 @@
   // ── Window Resize Handler ───────────────────────────────────
   window.addEventListener('resize', function () {
     if (window._mapCtx) {
-      sampleAndRender();
+      resizeCanvas();
+    }
+  });
+
+  // ── Keyboard Shortcuts ────────────────────────────────────────
+  window.addEventListener('keydown', function (e) {
+    // Ignore if user is typing in an input/select
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+
+    switch (e.key) {
+      case 'n':
+      case 'N':
+        sampleAndRender();
+        break;
+      case 'm':
+      case 'M':
+        document.getElementById('btn-mute').click();
+        break;
+      case '1':
+        difficultySelect.value = 'easy';
+        currentDifficulty = 'easy';
+        sampleAndRender();
+        break;
+      case '2':
+        difficultySelect.value = 'medium';
+        currentDifficulty = 'medium';
+        sampleAndRender();
+        break;
+      case '3':
+        difficultySelect.value = 'hard';
+        currentDifficulty = 'hard';
+        sampleAndRender();
+        break;
     }
   });
 
