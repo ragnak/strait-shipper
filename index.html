@@ -233,6 +233,91 @@
     align-items: center;
     font-size: 11px;
   }
+
+  /* ── Game Modal Overlay ──────────────────────────────── */
+  #modal-overlay {
+    display: none;
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.7);
+    z-index: 100;
+    align-items: center;
+    justify-content: center;
+  }
+
+  #modal-overlay.visible {
+    display: flex;
+  }
+
+  #modal-dialog {
+    background: #c0c0c0;
+    border: 2px solid;
+    border-color: #fff #808080 #808080 #fff;
+    max-width: 350px;
+    width: 90%;
+    box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.5);
+  }
+
+  #modal-titlebar {
+    background: linear-gradient(90deg, #000080, #1084d0);
+    padding: 2px 6px;
+    display: flex;
+    align-items: center;
+    height: 22px;
+  }
+
+  #modal-titlebar span {
+    color: #fff;
+    font-weight: bold;
+    font-size: 12px;
+    font-family: 'Courier New', monospace;
+    letter-spacing: 1px;
+  }
+
+  #modal-body {
+    padding: 16px;
+    text-align: center;
+  }
+
+  #modal-body p {
+    margin-bottom: 8px;
+    font-size: 12px;
+    font-family: 'MS Sans Serif', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    line-height: 1.6;
+  }
+
+  #modal-body .modal-stats {
+    font-family: 'Courier New', monospace;
+    font-size: 11px;
+    color: #404040;
+    margin: 10px 0;
+    padding: 6px;
+    border: 1px solid;
+    border-color: #808080 #fff #fff #808080;
+    background: #fff;
+    text-align: left;
+  }
+
+  #btn-modal-new {
+    font-family: 'MS Sans Serif', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    font-size: 11px;
+    background: #c0c0c0;
+    border: 2px solid;
+    border-color: #fff #808080 #808080 #fff;
+    padding: 4px 24px;
+    cursor: pointer;
+    outline: none;
+    white-space: nowrap;
+    margin-top: 10px;
+  }
+
+  #btn-modal-new:active {
+    border-color: #808080 #fff #fff #808080;
+    padding: 5px 23px 3px 25px;
+  }
 </style>
 </head>
 <body>
@@ -278,6 +363,18 @@
     <div class="status-section">Ready</div>
   </div>
 
+  <!-- Game Over / Victory Modal -->
+  <div id="modal-overlay">
+    <div id="modal-dialog">
+      <div id="modal-titlebar"><span id="modal-title">VESSEL LOST</span></div>
+      <div id="modal-body">
+        <p id="modal-message">Your ship struck a mine!</p>
+        <div class="modal-stats" id="modal-stats"></div>
+        <button id="btn-modal-new">New Voyage</button>
+      </div>
+    </div>
+  </div>
+
 </div>
 
 <script>
@@ -310,6 +407,26 @@
   let gameWon = false;
   let mineCount = 0;
   let totalWaterTiles = 0;
+  let maxWaterCol = -1;
+  let minWaterCol = 0;
+
+  // ── Timer State ──────────────────────────────────────────────
+  let timerInterval = null;
+  let timerSeconds = 0;
+  let timerStarted = false;
+
+  // ── Hover State ──────────────────────────────────────────────
+  let hoverRow = -1;
+  let hoverCol = -1;
+
+  // ── Explosion Animation State ────────────────────────────────
+  let explosionActive = false;
+  let explosionStartTime = 0;
+  let explosionRow = 0;
+  let explosionCol = 0;
+
+  // ── Animation Loop State ─────────────────────────────────────
+  let animationRunning = false;
 
   // ── Map Image Loader ────────────────────────────────────────
   const mapImg = new Image();
@@ -495,6 +612,157 @@
       ctx.lineTo(col * cellSize + 0.5, canvas.height);
       ctx.stroke();
     }
+
+    // 6. Game Over: reveal all mines
+    if (gameOver) {
+      for (let row = 0; row < currentRows; row++) {
+        for (let col = 0; col < currentCols; col++) {
+          if (hasMine[row][col]) {
+            const x = col * cellSize;
+            const y = row * cellSize;
+            const cx = x + cellSize / 2;
+            const cy = y + cellSize / 2;
+            const r = Math.max(3, cellSize * 0.25);
+
+            // Draw mine: black circle with 8 radiating lines
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
+            ctx.arc(cx, cy, r, 0, Math.PI * 2);
+            ctx.fill();
+
+            // 8 radiating lines
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = Math.max(1, cellSize / 10);
+            for (let a = 0; a < 8; a++) {
+              const angle = (a / 8) * Math.PI * 2;
+              ctx.beginPath();
+              ctx.moveTo(cx + Math.cos(angle) * r * 0.5, cy + Math.sin(angle) * r * 0.5);
+              ctx.lineTo(cx + Math.cos(angle) * r * 1.8, cy + Math.sin(angle) * r * 1.8);
+              ctx.stroke();
+            }
+
+            // Highlight on the mine
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();
+            ctx.arc(cx - r * 0.3, cy - r * 0.3, r * 0.25, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+    }
+
+    // 7. Hover highlight for valid moves
+    if (!gameOver && !gameWon && hoverRow >= 0 && hoverCol >= 0) {
+      const dr = Math.abs(hoverRow - shipRow);
+      const dc = Math.abs(hoverCol - shipCol);
+      const isAdjacent = dr <= 1 && dc <= 1 && !(dr === 0 && dc === 0);
+      if (isAdjacent
+          && hoverRow >= 0 && hoverRow < currentRows
+          && hoverCol >= 0 && hoverCol < currentCols
+          && isWater[hoverRow][hoverCol]
+          && !(revealed[hoverRow] && revealed[hoverRow][hoverCol])
+          && !(flagged[hoverRow] && flagged[hoverRow][hoverCol])) {
+        const hx = hoverCol * cellSize;
+        const hy = hoverRow * cellSize;
+        const alpha = 0.4 + 0.3 * Math.sin(Date.now() / 200);
+        ctx.strokeStyle = 'rgba(255, 255, 100, ' + alpha + ')';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(hx + 1, hy + 1, cellSize - 2, cellSize - 2);
+      }
+    }
+
+    // 8. Draw ship sprite at (shipRow, shipCol)
+    if (shipRow >= 0 && shipCol >= 0) {
+      const sx = shipCol * cellSize;
+      const sy = shipRow * cellSize;
+      const bob = Math.sin(Date.now() / 300) * 2;
+      const cs = cellSize;
+
+      // Hull: dark gray rectangle, 80% width, 40% height, bottom-aligned
+      const hullW = Math.floor(cs * 0.8);
+      const hullH = Math.floor(cs * 0.4);
+      const hullX = sx + Math.floor((cs - hullW) / 2);
+      const hullY = sy + cs - hullH - Math.floor(cs * 0.08) + bob;
+
+      ctx.fillStyle = '#404040';
+      ctx.fillRect(hullX, hullY, hullW, hullH);
+
+      // Hull bottom edge (keel line)
+      ctx.fillStyle = '#303030';
+      ctx.fillRect(hullX, hullY + hullH - 2, hullW, 2);
+
+      // Bridge/cabin: lighter gray, offset right
+      const bridgeW = Math.floor(cs * 0.3);
+      const bridgeH = Math.floor(cs * 0.25);
+      const bridgeX = hullX + Math.floor(hullW * 0.55);
+      const bridgeY = hullY - bridgeH;
+
+      ctx.fillStyle = '#808080';
+      ctx.fillRect(bridgeX, bridgeY, bridgeW, bridgeH);
+
+      // Cabin window
+      ctx.fillStyle = '#a0d8ef';
+      ctx.fillRect(bridgeX + 2, bridgeY + 2, Math.max(2, bridgeW - 4), Math.max(2, Math.floor(bridgeH * 0.4)));
+
+      // Smokestack: small dark rectangle on top of bridge
+      const stackW = Math.max(2, Math.floor(cs * 0.08));
+      const stackH = Math.floor(cs * 0.18);
+      const stackX = bridgeX + Math.floor(bridgeW * 0.3);
+      const stackY = bridgeY - stackH;
+
+      ctx.fillStyle = '#303030';
+      ctx.fillRect(stackX, stackY, stackW, stackH);
+
+      // Smoke puff
+      ctx.fillStyle = 'rgba(180, 180, 180, 0.5)';
+      const smokeOff = Math.sin(Date.now() / 400) * 2;
+      ctx.beginPath();
+      ctx.arc(stackX + stackW / 2 - 2, stackY - 3 + smokeOff, Math.max(2, cs * 0.06), 0, Math.PI * 2);
+      ctx.fill();
+
+      // Wake: light blue lines behind the ship (to the left)
+      ctx.strokeStyle = 'rgba(180, 220, 255, 0.6)';
+      ctx.lineWidth = 1;
+      for (let w = 1; w <= 3; w++) {
+        const wakeX = hullX - w * 3;
+        const wakeY = hullY + hullH * 0.5 + bob;
+        ctx.beginPath();
+        ctx.moveTo(wakeX, wakeY - w);
+        ctx.lineTo(wakeX - Math.floor(cs * 0.1), wakeY);
+        ctx.lineTo(wakeX, wakeY + w);
+        ctx.stroke();
+      }
+    }
+
+    // 9. Explosion animation overlay
+    if (explosionActive) {
+      const elapsed = Date.now() - explosionStartTime;
+      const duration = 500;
+      if (elapsed < duration) {
+        const progress = elapsed / duration;
+        const ex = explosionCol * cellSize + cellSize / 2;
+        const ey = explosionRow * cellSize + cellSize / 2;
+        const maxRadius = cellSize * 1.5;
+
+        // Outer orange glow
+        ctx.fillStyle = 'rgba(255, 140, 0, ' + (0.8 * (1 - progress)) + ')';
+        ctx.beginPath();
+        ctx.arc(ex, ey, maxRadius * progress, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Inner red/yellow core
+        ctx.fillStyle = 'rgba(255, 50, 0, ' + (0.9 * (1 - progress)) + ')';
+        ctx.beginPath();
+        ctx.arc(ex, ey, maxRadius * progress * 0.6, 0, Math.PI * 2);
+        ctx.fill();
+
+        // White flash center
+        ctx.fillStyle = 'rgba(255, 255, 200, ' + (1.0 * (1 - progress)) + ')';
+        ctx.beginPath();
+        ctx.arc(ex, ey, maxRadius * progress * 0.25, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
   }
 
   // ── Init Game ──────────────────────────────────────────────
@@ -506,6 +774,24 @@
     // Reset game state
     gameOver = false;
     gameWon = false;
+    explosionActive = false;
+
+    // Reset timer
+    if (timerInterval) clearInterval(timerInterval);
+    timerInterval = null;
+    timerSeconds = 0;
+    timerStarted = false;
+    document.getElementById('timer').textContent = '000';
+
+    // Hide modal
+    document.getElementById('modal-overlay').classList.remove('visible');
+
+    // Reset hover
+    hoverRow = -1;
+    hoverCol = -1;
+
+    // Update status bar
+    document.getElementById('statusbar').querySelector('.status-section').textContent = 'Ready';
 
     // Initialize arrays
     hasMine = [];
@@ -538,8 +824,8 @@
     // Build list of eligible water tile coordinates
     // Exclude leftmost 2 water columns and rightmost 2 water columns as safe zones
     // First, find the water column boundaries
-    let minWaterCol = cols;
-    let maxWaterCol = -1;
+    minWaterCol = cols;
+    maxWaterCol = -1;
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         if (isWater[r][c]) {
@@ -666,6 +952,215 @@
     }
   }
 
+  // ── Timer Functions ────────────────────────────────────────
+  function startTimer() {
+    if (timerStarted) return;
+    timerStarted = true;
+    timerInterval = setInterval(function () {
+      timerSeconds++;
+      document.getElementById('timer').textContent =
+        String(timerSeconds).padStart(3, '0');
+    }, 1000);
+  }
+
+  function stopTimer() {
+    if (timerInterval) {
+      clearInterval(timerInterval);
+      timerInterval = null;
+    }
+  }
+
+  // ── Count Revealed Water Tiles ────────────────────────────
+  function countRevealedWater() {
+    let count = 0;
+    for (let r = 0; r < currentRows; r++) {
+      for (let c = 0; c < currentCols; c++) {
+        if (isWater[r][c] && revealed[r] && revealed[r][c]) count++;
+      }
+    }
+    return count;
+  }
+
+  // ── Update Flag Count in Mine Counter ─────────────────────
+  function updateMineCounter() {
+    let flagCount = 0;
+    for (let r = 0; r < currentRows; r++) {
+      for (let c = 0; c < currentCols; c++) {
+        if (flagged[r] && flagged[r][c]) flagCount++;
+      }
+    }
+    const display = mineCount - flagCount;
+    document.getElementById('mine-counter').textContent =
+      String(Math.max(0, display)).padStart(3, '0');
+  }
+
+  // ── Show Modal ────────────────────────────────────────────
+  function showModal(title, message, stats) {
+    document.getElementById('modal-title').textContent = title;
+    document.getElementById('modal-message').textContent = message;
+    document.getElementById('modal-stats').innerHTML = stats;
+    document.getElementById('modal-overlay').classList.add('visible');
+  }
+
+  // ── Game Over Sequence ────────────────────────────────────
+  function triggerGameOver() {
+    stopTimer();
+    document.getElementById('statusbar').querySelector('.status-section').textContent = 'VESSEL LOST';
+
+    // Start explosion animation
+    explosionActive = true;
+    explosionStartTime = Date.now();
+    explosionRow = shipRow;
+    explosionCol = shipCol;
+
+    // After explosion animation, show modal
+    setTimeout(function () {
+      explosionActive = false;
+      render();
+
+      const explored = countRevealedWater();
+      const diffName = difficultySelect.value.charAt(0).toUpperCase() + difficultySelect.value.slice(1);
+      showModal(
+        'VESSEL LOST',
+        'Your ship struck a mine!',
+        'Difficulty: ' + diffName + '<br>' +
+        'Tiles explored: ' + explored + ' / ' + totalWaterTiles + '<br>' +
+        'Mines: ' + mineCount
+      );
+    }, 550);
+  }
+
+  // ── Victory Sequence ──────────────────────────────────────
+  function triggerVictory() {
+    gameWon = true;
+    stopTimer();
+    document.getElementById('statusbar').querySelector('.status-section').textContent = 'STRAIT CLEARED!';
+    render();
+
+    const explored = countRevealedWater();
+    const diffName = difficultySelect.value.charAt(0).toUpperCase() + difficultySelect.value.slice(1);
+    const timeStr = String(timerSeconds).padStart(3, '0') + 's';
+    showModal(
+      'STRAIT CLEARED!',
+      'You navigated the strait safely!',
+      'Difficulty: ' + diffName + '<br>' +
+      'Time: ' + timeStr + '<br>' +
+      'Tiles explored: ' + explored + ' / ' + totalWaterTiles
+    );
+  }
+
+  // ── Animation Loop ────────────────────────────────────────
+  function animationLoop() {
+    if (!animationRunning) return;
+    render();
+    requestAnimationFrame(animationLoop);
+  }
+
+  function startAnimationLoop() {
+    if (!animationRunning) {
+      animationRunning = true;
+      requestAnimationFrame(animationLoop);
+    }
+  }
+
+  // ── Canvas Click Handler (Left Click — Move Ship) ─────────
+  canvas.addEventListener('click', function (e) {
+    if (gameOver || gameWon) return;
+
+    const col = Math.floor(e.offsetX / cellSize);
+    const row = Math.floor(e.offsetY / cellSize);
+
+    // Bounds check
+    if (row < 0 || row >= currentRows || col < 0 || col >= currentCols) return;
+
+    // Must be adjacent to ship (8-directional, not same position)
+    const dr = Math.abs(row - shipRow);
+    const dc = Math.abs(col - shipCol);
+    if (!(dr <= 1 && dc <= 1 && !(dr === 0 && dc === 0))) return;
+
+    // Must be water
+    if (!isWater[row][col]) return;
+
+    // Must not be flagged
+    if (flagged[row] && flagged[row][col]) return;
+
+    // Start timer on first move
+    if (!timerStarted) {
+      startTimer();
+    }
+
+    // Move ship
+    shipRow = row;
+    shipCol = col;
+
+    // Reveal the tile
+    revealTile(row, col);
+
+    // Update status bar with position
+    document.getElementById('statusbar').querySelector('.status-section').textContent =
+      'Position: (' + shipCol + ', ' + shipRow + ')';
+
+    render();
+
+    // Check game over (hit mine)
+    if (gameOver) {
+      triggerGameOver();
+      return;
+    }
+
+    // Check victory: reached rightmost water columns
+    if (col >= maxWaterCol - 1) {
+      triggerVictory();
+      return;
+    }
+  });
+
+  // ── Canvas Right Click Handler (Flag Toggle) ──────────────
+  canvas.addEventListener('contextmenu', function (e) {
+    e.preventDefault();
+
+    if (gameOver || gameWon) return;
+
+    const col = Math.floor(e.offsetX / cellSize);
+    const row = Math.floor(e.offsetY / cellSize);
+
+    // Bounds check
+    if (row < 0 || row >= currentRows || col < 0 || col >= currentCols) return;
+
+    // Can't flag land
+    if (!isWater[row][col]) return;
+
+    // Can't flag revealed tiles
+    if (revealed[row] && revealed[row][col]) return;
+
+    // Toggle flag
+    flagged[row][col] = !flagged[row][col];
+
+    // Update mine counter display
+    updateMineCounter();
+
+    render();
+  });
+
+  // ── Canvas Mousemove Handler (Hover Highlight) ────────────
+  canvas.addEventListener('mousemove', function (e) {
+    const col = Math.floor(e.offsetX / cellSize);
+    const row = Math.floor(e.offsetY / cellSize);
+    hoverRow = row;
+    hoverCol = col;
+  });
+
+  // Clear hover when mouse leaves canvas
+  canvas.addEventListener('mouseleave', function () {
+    hoverRow = -1;
+    hoverCol = -1;
+  });
+
+  // ── Modal "New Voyage" Button ─────────────────────────────
+  document.getElementById('btn-modal-new').addEventListener('click', function () {
+    sampleAndRender();
+  });
+
   // ── Difficulty Dropdown Handler ─────────────────────────────
   difficultySelect.addEventListener('change', function () {
     sampleAndRender();
@@ -682,6 +1177,9 @@
       sampleAndRender();
     }
   });
+
+  // ── Start Animation Loop ──────────────────────────────────
+  startAnimationLoop();
 </script>
 
 </body>
