@@ -415,6 +415,129 @@
   const ctx = canvas.getContext('2d');
   const difficultySelect = document.getElementById('difficulty');
 
+  // ── Sound Effects (Web Audio API) ────────────────────────────
+  const SoundFX = {
+    _ctx: null,
+    _muted: false,
+    getCtx() {
+      if (!this._ctx) this._ctx = new (window.AudioContext || window.webkitAudioContext)();
+      return this._ctx;
+    },
+    reveal() {
+      if (this._muted) return;
+      const c = this.getCtx();
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(800, c.currentTime);
+      gain.gain.setValueAtTime(0.15, c.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.05);
+      osc.connect(gain);
+      gain.connect(c.destination);
+      osc.start(c.currentTime);
+      osc.stop(c.currentTime + 0.05);
+    },
+    flag() {
+      if (this._muted) return;
+      const c = this.getCtx();
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(600, c.currentTime);
+      osc.frequency.setValueAtTime(400, c.currentTime + 0.03);
+      gain.gain.setValueAtTime(0.15, c.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.06);
+      osc.connect(gain);
+      gain.connect(c.destination);
+      osc.start(c.currentTime);
+      osc.stop(c.currentTime + 0.06);
+    },
+    explosion() {
+      if (this._muted) return;
+      const c = this.getCtx();
+      const now = c.currentTime;
+
+      // White noise burst
+      const bufferSize = c.sampleRate * 1;
+      const noiseBuffer = c.createBuffer(1, bufferSize, c.sampleRate);
+      const data = noiseBuffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      const noise = c.createBufferSource();
+      noise.buffer = noiseBuffer;
+
+      const noiseGain = c.createGain();
+      noiseGain.gain.setValueAtTime(0.3, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 1);
+
+      const filter = c.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(3000, now);
+      filter.frequency.exponentialRampToValueAtTime(200, now + 1);
+
+      noise.connect(filter);
+      filter.connect(noiseGain);
+      noiseGain.connect(c.destination);
+      noise.start(now);
+      noise.stop(now + 1);
+
+      // Low sine rumble
+      const osc = c.createOscillator();
+      const oscGain = c.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(80, now);
+      oscGain.gain.setValueAtTime(0.3, now);
+      oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+      osc.connect(oscGain);
+      oscGain.connect(c.destination);
+      osc.start(now);
+      osc.stop(now + 0.5);
+    },
+    victory() {
+      if (this._muted) return;
+      const c = this.getCtx();
+      const now = c.currentTime;
+      const notes = [523, 659, 784, 1047];
+      const noteDur = 0.15;
+
+      notes.forEach(function (freq, i) {
+        const osc = c.createOscillator();
+        const gain = c.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(freq, now + i * noteDur);
+        const start = now + i * noteDur;
+        const dur = (i === notes.length - 1) ? 0.4 : noteDur;
+        gain.gain.setValueAtTime(0.15, start);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+        osc.connect(gain);
+        gain.connect(c.destination);
+        osc.start(start);
+        osc.stop(start + dur);
+      });
+    },
+    invalid() {
+      if (this._muted) return;
+      const c = this.getCtx();
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(150, c.currentTime);
+      gain.gain.setValueAtTime(0.12, c.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.1);
+      osc.connect(gain);
+      gain.connect(c.destination);
+      osc.start(c.currentTime);
+      osc.stop(c.currentTime + 0.1);
+    }
+  };
+
+  // ── Mute Button Handler ────────────────────────────────────────
+  document.getElementById('btn-mute').addEventListener('click', function () {
+    SoundFX._muted = !SoundFX._muted;
+    this.textContent = SoundFX._muted ? '\uD83D\uDD07' : '\uD83D\uDD0A';
+  });
+
   // ── Game State ──────────────────────────────────────────────
   let isWater = [];   // isWater[row][col] — true if water
   let cellSize = 20;
@@ -1093,6 +1216,7 @@
   // ── Game Over Sequence ────────────────────────────────────
   function triggerGameOver() {
     stopTimer();
+    SoundFX.explosion();
     document.getElementById('statusbar').querySelector('.status-section').textContent = 'VESSEL LOST';
 
     // Start explosion animation
@@ -1122,6 +1246,7 @@
   function triggerVictory() {
     gameWon = true;
     stopTimer();
+    SoundFX.victory();
     document.getElementById('statusbar').querySelector('.status-section').textContent = 'STRAIT CLEARED!';
     render();
 
@@ -1176,13 +1301,13 @@
     // Must be adjacent to ship (8-directional, not same position)
     const dr = Math.abs(row - shipRow);
     const dc = Math.abs(col - shipCol);
-    if (!(dr <= 1 && dc <= 1 && !(dr === 0 && dc === 0))) return;
+    if (!(dr <= 1 && dc <= 1 && !(dr === 0 && dc === 0))) { SoundFX.invalid(); return; }
 
     // Must be water
-    if (!isWater[row][col]) return;
+    if (!isWater[row][col]) { SoundFX.invalid(); return; }
 
     // Must not be flagged
-    if (flagged[row] && flagged[row][col]) return;
+    if (flagged[row] && flagged[row][col]) { SoundFX.invalid(); return; }
 
     // Start timer on first move
     if (!timerStarted) {
@@ -1195,6 +1320,7 @@
 
     // Reveal the tile
     revealTile(row, col);
+    SoundFX.reveal();
 
     // Update status bar with position
     document.getElementById('statusbar').querySelector('.status-section').textContent =
@@ -1235,6 +1361,7 @@
 
     // Toggle flag
     flagged[row][col] = !flagged[row][col];
+    SoundFX.flag();
 
     // Update mine counter display
     updateMineCounter();
