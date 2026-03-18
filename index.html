@@ -299,6 +299,18 @@
   let currentCols = 0;
   let currentRows = 0;
 
+  // ── Mine / Reveal State ────────────────────────────────────
+  let hasMine = [];           // hasMine[row][col] — boolean
+  let revealed = [];          // revealed[row][col] — boolean
+  let flagged = [];           // flagged[row][col] — boolean
+  let adjacentMines = [];     // adjacentMines[row][col] — 0-8
+  let shipRow = 0;
+  let shipCol = 0;
+  let gameOver = false;
+  let gameWon = false;
+  let mineCount = 0;
+  let totalWaterTiles = 0;
+
   // ── Map Image Loader ────────────────────────────────────────
   const mapImg = new Image();
   mapImg.src = 'map.png';
@@ -365,30 +377,302 @@
       }
     }
 
-    // Debug render
-    drawDebugGrid();
+    // Initialize game after sampling
+    initGame();
   }
 
-  function drawDebugGrid() {
+  // ── Dither Pattern (built once, reused) ────────────────────
+  let _ditherPattern = null;
+  function getDitherPattern() {
+    if (_ditherPattern) return _ditherPattern;
+    const pc = document.createElement('canvas');
+    pc.width = 2;
+    pc.height = 2;
+    const pctx = pc.getContext('2d');
+    // Checkerboard: two alpha levels of tan
+    pctx.fillStyle = 'rgba(180, 150, 100, 0.35)';
+    pctx.fillRect(0, 0, 2, 2);
+    pctx.fillStyle = 'rgba(180, 150, 100, 0.15)';
+    pctx.fillRect(0, 0, 1, 1);
+    pctx.fillRect(1, 1, 1, 1);
+    _ditherPattern = ctx.createPattern(pc, 'repeat');
+    return _ditherPattern;
+  }
+
+  // ── Render ─────────────────────────────────────────────────
+  function render() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
+    // 1. Draw map image scaled to fill canvas as base layer
+    ctx.drawImage(mapImg, 0, 0, canvas.width, canvas.height);
+
+    // 2-4. Draw tile overlays
     for (let row = 0; row < currentRows; row++) {
       for (let col = 0; col < currentCols; col++) {
         const x = col * cellSize;
         const y = row * cellSize;
 
-        if (isWater[row][col]) {
-          ctx.fillStyle = '#1a6fa0'; // blue for water
-        } else {
-          ctx.fillStyle = '#c2a66b'; // tan/brown for land
+        if (!isWater[row][col]) {
+          // Land tile: dithered tan overlay (checkerboard pattern)
+          ctx.fillStyle = getDitherPattern();
+          ctx.fillRect(x, y, cellSize, cellSize);
+        } else if (flagged[row] && flagged[row][col]) {
+          // Flagged water tile: dark fog + flag icon
+          ctx.fillStyle = 'rgba(10, 15, 30, 0.85)';
+          ctx.fillRect(x, y, cellSize, cellSize);
+
+          // Draw pixel-art flag: pole + red triangle
+          const cx = x + Math.floor(cellSize / 2);
+          const cy = y + Math.floor(cellSize / 2);
+          const s = Math.max(4, Math.floor(cellSize * 0.6));
+
+          // Pole
+          ctx.strokeStyle = '#000';
+          ctx.lineWidth = Math.max(1, Math.floor(cellSize / 12));
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - Math.floor(s * 0.5));
+          ctx.lineTo(cx, cy + Math.floor(s * 0.5));
+          ctx.stroke();
+
+          // Red triangle flag
+          ctx.fillStyle = '#ff0000';
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - Math.floor(s * 0.5));
+          ctx.lineTo(cx + Math.floor(s * 0.5), cy - Math.floor(s * 0.2));
+          ctx.lineTo(cx, cy + Math.floor(s * 0.1));
+          ctx.closePath();
+          ctx.fill();
+        } else if (revealed[row] && revealed[row][col]) {
+          // Revealed water tile
+          if (adjacentMines[row][col] === 0) {
+            // 0 adjacent mines: satellite peek-through with light blue tint
+            ctx.fillStyle = 'rgba(0, 40, 80, 0.25)';
+            ctx.fillRect(x, y, cellSize, cellSize);
+          } else {
+            // 1-8 adjacent mines: light tint + number
+            ctx.fillStyle = 'rgba(0, 40, 80, 0.25)';
+            ctx.fillRect(x, y, cellSize, cellSize);
+
+            const mineColors = [
+              null,       // 0 — unused
+              '#0000ff',  // 1 — blue
+              '#008000',  // 2 — green
+              '#ff0000',  // 3 — red
+              '#000080',  // 4 — darkblue
+              '#800000',  // 5 — darkred
+              '#008080',  // 6 — teal
+              '#000000',  // 7 — black
+              '#808080'   // 8 — gray
+            ];
+            const count = adjacentMines[row][col];
+            const fontSize = Math.max(10, Math.floor(cellSize * 0.65));
+            ctx.font = 'bold ' + fontSize + 'px "Courier New", monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = mineColors[count] || '#fff';
+            ctx.fillText(String(count), x + cellSize / 2, y + cellSize / 2);
+          }
+        } else if (isWater[row][col]) {
+          // Unrevealed water tile: dark fog
+          ctx.fillStyle = 'rgba(10, 15, 30, 0.85)';
+          ctx.fillRect(x, y, cellSize, cellSize);
         }
-        ctx.fillRect(x, y, cellSize, cellSize);
+      }
+    }
+
+    // 5. Grid lines
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.3)';
+    ctx.lineWidth = 1;
+    for (let row = 0; row <= currentRows; row++) {
+      ctx.beginPath();
+      ctx.moveTo(0, row * cellSize + 0.5);
+      ctx.lineTo(canvas.width, row * cellSize + 0.5);
+      ctx.stroke();
+    }
+    for (let col = 0; col <= currentCols; col++) {
+      ctx.beginPath();
+      ctx.moveTo(col * cellSize + 0.5, 0);
+      ctx.lineTo(col * cellSize + 0.5, canvas.height);
+      ctx.stroke();
+    }
+  }
+
+  // ── Init Game ──────────────────────────────────────────────
+  function initGame() {
+    const diff = DIFFICULTIES[difficultySelect.value] || DIFFICULTIES.medium;
+    const rows = currentRows;
+    const cols = currentCols;
+
+    // Reset game state
+    gameOver = false;
+    gameWon = false;
+
+    // Initialize arrays
+    hasMine = [];
+    revealed = [];
+    flagged = [];
+    adjacentMines = [];
+    totalWaterTiles = 0;
+
+    for (let r = 0; r < rows; r++) {
+      hasMine[r] = [];
+      revealed[r] = [];
+      flagged[r] = [];
+      adjacentMines[r] = [];
+      for (let c = 0; c < cols; c++) {
+        hasMine[r][c] = false;
+        revealed[r][c] = false;
+        flagged[r][c] = false;
+        adjacentMines[r][c] = 0;
+        if (isWater[r][c]) totalWaterTiles++;
+      }
+    }
+
+    // Calculate mine count
+    mineCount = Math.floor(totalWaterTiles * diff.minePercent);
+
+    // Update mine counter display (zero-padded 3-digit)
+    document.getElementById('mine-counter').textContent =
+      String(mineCount).padStart(3, '0');
+
+    // Build list of eligible water tile coordinates
+    // Exclude leftmost 2 water columns and rightmost 2 water columns as safe zones
+    // First, find the water column boundaries
+    let minWaterCol = cols;
+    let maxWaterCol = -1;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (isWater[r][c]) {
+          if (c < minWaterCol) minWaterCol = c;
+          if (c > maxWaterCol) maxWaterCol = c;
+        }
+      }
+    }
+
+    const eligible = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (!isWater[r][c]) continue;
+        // Exclude leftmost 2 and rightmost 2 water columns
+        if (c < minWaterCol + 2 || c > maxWaterCol - 2) continue;
+        eligible.push([r, c]);
+      }
+    }
+
+    // Fisher-Yates shuffle
+    for (let i = eligible.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = eligible[i];
+      eligible[i] = eligible[j];
+      eligible[j] = tmp;
+    }
+
+    // Place mines on first N tiles
+    const minesToPlace = Math.min(mineCount, eligible.length);
+    for (let i = 0; i < minesToPlace; i++) {
+      const [r, c] = eligible[i];
+      hasMine[r][c] = true;
+    }
+
+    // Calculate adjacentMines for every water tile
+    const dirs = [
+      [-1, -1], [-1, 0], [-1, 1],
+      [ 0, -1],          [ 0, 1],
+      [ 1, -1], [ 1, 0], [ 1, 1]
+    ];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (!isWater[r][c]) continue;
+        let count = 0;
+        for (const [dr, dc] of dirs) {
+          const nr = r + dr;
+          const nc = c + dc;
+          if (nr >= 0 && nr < rows && nc >= 0 && nc < cols && hasMine[nr][nc]) {
+            count++;
+          }
+        }
+        adjacentMines[r][c] = count;
+      }
+    }
+
+    // Find starting position: leftmost column with water, pick tile near vertical center
+    shipCol = -1;
+    shipRow = -1;
+    for (let c = 0; c < cols; c++) {
+      const waterRowsInCol = [];
+      for (let r = 0; r < rows; r++) {
+        if (isWater[r][c]) waterRowsInCol.push(r);
+      }
+      if (waterRowsInCol.length > 0) {
+        shipCol = c;
+        // Pick the water tile nearest to vertical center
+        const midRow = Math.floor(rows / 2);
+        let bestRow = waterRowsInCol[0];
+        let bestDist = Math.abs(bestRow - midRow);
+        for (const wr of waterRowsInCol) {
+          const dist = Math.abs(wr - midRow);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestRow = wr;
+          }
+        }
+        shipRow = bestRow;
+        break;
+      }
+    }
+
+    // Reveal the starting tile and its neighbors
+    if (shipRow >= 0 && shipCol >= 0) {
+      revealTile(shipRow, shipCol);
+      for (const [dr, dc] of dirs) {
+        revealTile(shipRow + dr, shipCol + dc);
+      }
+    }
+
+    // Initial render
+    render();
+  }
+
+  // ── Tile Reveal with Minesweeper Cascade ───────────────────
+  function revealTile(row, col) {
+    // Bounds check
+    if (row < 0 || row >= currentRows || col < 0 || col >= currentCols) return;
+    // Already revealed
+    if (revealed[row] && revealed[row][col]) return;
+    // Flagged
+    if (flagged[row] && flagged[row][col]) return;
+    // Land — not revealable
+    if (!isWater[row][col]) return;
+
+    // Reveal this tile
+    revealed[row][col] = true;
+
+    // Hit a mine
+    if (hasMine[row][col]) {
+      gameOver = true;
+      return;
+    }
+
+    // Zero-cascade: if no adjacent mines, recursively reveal all 8 neighbors
+    if (adjacentMines[row][col] === 0) {
+      const dirs = [
+        [-1, -1], [-1, 0], [-1, 1],
+        [ 0, -1],          [ 0, 1],
+        [ 1, -1], [ 1, 0], [ 1, 1]
+      ];
+      for (const [dr, dc] of dirs) {
+        revealTile(row + dr, col + dc);
       }
     }
   }
 
   // ── Difficulty Dropdown Handler ─────────────────────────────
   difficultySelect.addEventListener('change', function () {
+    sampleAndRender();
+  });
+
+  // ── New Game Button Handler ────────────────────────────────
+  document.getElementById('btn-new-game').addEventListener('click', function () {
     sampleAndRender();
   });
 
