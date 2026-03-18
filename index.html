@@ -281,33 +281,123 @@
 </div>
 
 <script>
-  // ── Canvas Auto-Resize ───────────────────────────────────
-  (function () {
-    const canvas = document.getElementById('game-canvas');
-    const container = document.getElementById('canvas-container');
+  // ── Difficulty Settings ─────────────────────────────────────
+  const DIFFICULTIES = {
+    easy:   { cols: 20, rows: 15, minePercent: 0.10 },
+    medium: { cols: 30, rows: 20, minePercent: 0.15 },
+    hard:   { cols: 40, rows: 25, minePercent: 0.20 }
+  };
 
-    function resizeCanvas() {
-      const rect = container.getBoundingClientRect();
-      const padding = 16;
-      const maxW = rect.width - padding;
-      const maxH = rect.height - padding;
+  // ── DOM References ──────────────────────────────────────────
+  const canvas = document.getElementById('game-canvas');
+  const ctx = canvas.getContext('2d');
+  const difficultySelect = document.getElementById('difficulty');
 
-      // Maintain 4:3 aspect ratio
-      const aspect = 4 / 3;
-      let w = maxW;
-      let h = w / aspect;
-      if (h > maxH) {
-        h = maxH;
-        w = h * aspect;
+  // ── Game State ──────────────────────────────────────────────
+  let isWater = [];   // isWater[row][col] — true if water
+  let cellSize = 20;
+  let currentCols = 0;
+  let currentRows = 0;
+
+  // ── Map Image Loader ────────────────────────────────────────
+  const mapImg = new Image();
+  mapImg.src = 'map.png';
+
+  mapImg.onload = function () {
+    // Draw source image to an offscreen canvas for pixel sampling
+    const offscreen = document.createElement('canvas');
+    offscreen.width = mapImg.naturalWidth;
+    offscreen.height = mapImg.naturalHeight;
+    const offCtx = offscreen.getContext('2d');
+    offCtx.drawImage(mapImg, 0, 0);
+
+    // Store offscreen context globally for re-sampling
+    window._mapCanvas = offscreen;
+    window._mapCtx = offCtx;
+
+    // Initial render
+    sampleAndRender();
+  };
+
+  // ── Sampling & Rendering ────────────────────────────────────
+  function sampleAndRender() {
+    const diff = DIFFICULTIES[difficultySelect.value] || DIFFICULTIES.medium;
+    const cols = diff.cols;
+    const rows = diff.rows;
+    currentCols = cols;
+    currentRows = rows;
+
+    // Calculate cell size to fit viewport
+    cellSize = Math.floor(
+      Math.min(
+        window.innerWidth * 0.9 / cols,
+        (window.innerHeight - 60) * 0.9 / rows
+      )
+    );
+    if (cellSize < 20) cellSize = 20;
+
+    // Resize canvas to fit grid
+    canvas.width = cols * cellSize;
+    canvas.height = rows * cellSize;
+
+    // Sample the map image to build isWater grid
+    if (!window._mapCtx) return;
+
+    const imgW = window._mapCanvas.width;
+    const imgH = window._mapCanvas.height;
+    const offCtx = window._mapCtx;
+
+    isWater = [];
+    for (let row = 0; row < rows; row++) {
+      isWater[row] = [];
+      for (let col = 0; col < cols; col++) {
+        // Calculate the center pixel of the corresponding rectangle in the source image
+        const srcX = Math.floor((col + 0.5) * imgW / cols);
+        const srcY = Math.floor((row + 0.5) * imgH / rows);
+
+        const pixel = offCtx.getImageData(srcX, srcY, 1, 1).data;
+        const r = pixel[0];
+        const g = pixel[1];
+        const b = pixel[2];
+
+        // Water: blue channel > 120 AND blue > red AND blue > green
+        isWater[row][col] = (b > 120 && b > r && b > g);
       }
-
-      canvas.width = Math.floor(w);
-      canvas.height = Math.floor(h);
     }
 
-    window.addEventListener('resize', resizeCanvas);
-    resizeCanvas();
-  })();
+    // Debug render
+    drawDebugGrid();
+  }
+
+  function drawDebugGrid() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    for (let row = 0; row < currentRows; row++) {
+      for (let col = 0; col < currentCols; col++) {
+        const x = col * cellSize;
+        const y = row * cellSize;
+
+        if (isWater[row][col]) {
+          ctx.fillStyle = '#1a6fa0'; // blue for water
+        } else {
+          ctx.fillStyle = '#c2a66b'; // tan/brown for land
+        }
+        ctx.fillRect(x, y, cellSize, cellSize);
+      }
+    }
+  }
+
+  // ── Difficulty Dropdown Handler ─────────────────────────────
+  difficultySelect.addEventListener('change', function () {
+    sampleAndRender();
+  });
+
+  // ── Window Resize Handler ───────────────────────────────────
+  window.addEventListener('resize', function () {
+    if (window._mapCtx) {
+      sampleAndRender();
+    }
+  });
 </script>
 
 </body>
