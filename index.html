@@ -133,6 +133,8 @@
     font-weight: bold;
     color: #ff0000;
     letter-spacing: 2px;
+    text-shadow: 0 0 6px rgba(255, 0, 0, 0.5);
+    font-variant-numeric: tabular-nums;
   }
 
   /* ── Win95 Button ─────────────────────────────────────── */
@@ -152,6 +154,26 @@
   #btn-new-game:active {
     border-color: #808080 #fff #fff #808080;
     padding: 3px 11px 1px 13px;
+  }
+
+  /* ── Win95 Mute Button ─────────────────────────────────── */
+  #btn-mute {
+    font-family: 'MS Sans Serif', 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    font-size: 14px;
+    background: #c0c0c0;
+    border: 2px solid;
+    border-color: #fff #808080 #808080 #fff;
+    padding: 2px 8px;
+    height: 22px;
+    cursor: pointer;
+    outline: none;
+    white-space: nowrap;
+    line-height: 1;
+  }
+
+  #btn-mute:active {
+    border-color: #808080 #fff #fff #808080;
+    padding: 3px 7px 1px 9px;
   }
 
   /* ── Canvas Container (CRT Effect Wrapper) ────────────── */
@@ -351,6 +373,9 @@
     <div class="separator"></div>
 
     <button id="btn-new-game">New Game</button>
+
+    <div class="separator"></div>
+    <button id="btn-mute" title="Toggle Sound">🔊</button>
   </div>
 
   <!-- CRT Canvas Area -->
@@ -428,6 +453,9 @@
   // ── Animation Loop State ─────────────────────────────────────
   let animationRunning = false;
 
+  // ── Boot Screen State ──────────────────────────────────────────
+  let bootComplete = false;
+
   // ── Map Image Loader ────────────────────────────────────────
   const mapImg = new Image();
   mapImg.src = 'map.png';
@@ -444,9 +472,69 @@
     window._mapCanvas = offscreen;
     window._mapCtx = offCtx;
 
-    // Initial render
-    sampleAndRender();
+    // Run boot sequence instead of immediately starting the game
+    runBootSequence();
   };
+
+  // ── Boot Screen Sequence ──────────────────────────────────────
+  function runBootSequence() {
+    const bootLines = [
+      'STRAIT NAV SYSTEM v1.0',
+      'Loading satellite data...',
+      'Calibrating sensors...',
+      'Mine detection: ONLINE',
+      'READY.'
+    ];
+
+    // Set canvas to a reasonable size for boot screen
+    const diff = DIFFICULTIES[difficultySelect.value] || DIFFICULTIES.medium;
+    const cols = diff.cols;
+    const rows = diff.rows;
+    const bootCellSize = Math.floor(
+      Math.min(
+        window.innerWidth * 0.9 / cols,
+        (window.innerHeight - 60) * 0.9 / rows
+      )
+    );
+    canvas.width = cols * Math.max(20, bootCellSize);
+    canvas.height = rows * Math.max(20, bootCellSize);
+
+    // Black background
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Green monospace text settings
+    const fontSize = Math.max(14, Math.floor(canvas.height / 20));
+    ctx.font = fontSize + 'px "Courier New", monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+
+    const lineHeight = fontSize * 1.6;
+    const startX = Math.floor(canvas.width * 0.05);
+    const startY = Math.floor(canvas.height * 0.15);
+
+    let lineIndex = 0;
+
+    function drawNextLine() {
+      if (lineIndex < bootLines.length) {
+        // Draw the current line
+        ctx.fillStyle = '#00ff00';
+        ctx.fillText(bootLines[lineIndex], startX, startY + lineIndex * lineHeight);
+        lineIndex++;
+        setTimeout(drawNextLine, 400);
+      } else {
+        // All lines shown — wait 500ms then fade to game
+        setTimeout(fadeToGame, 500);
+      }
+    }
+
+    function fadeToGame() {
+      bootComplete = true;
+      sampleAndRender();
+    }
+
+    drawNextLine();
+  }
 
   // ── Sampling & Rendering ────────────────────────────────────
   function sampleAndRender() {
@@ -1049,10 +1137,22 @@
     );
   }
 
+  // ── Screen Flicker State ─────────────────────────────────────
+  let lastFlickerTime = 0;
+  const canvasContainer = document.getElementById('canvas-container');
+
   // ── Animation Loop ────────────────────────────────────────
   function animationLoop() {
     if (!animationRunning) return;
     render();
+
+    // Subtle screen flicker: adjust opacity every ~100ms
+    const now = Date.now();
+    if (now - lastFlickerTime > 100) {
+      lastFlickerTime = now;
+      canvasContainer.style.opacity = 0.97 + Math.random() * 0.03;
+    }
+
     requestAnimationFrame(animationLoop);
   }
 
