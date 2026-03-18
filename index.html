@@ -586,17 +586,30 @@
   const mapImg = new Image();
   mapImg.src = 'map.png';
 
+  // ── Pixel data (grabbed once, used for all sampling) ────────
+  let _mapPixelData = null;  // Uint8ClampedArray of RGBA
+  let _mapPixelW = 0;
+  let _mapPixelH = 0;
+
   mapImg.onload = function () {
+    _mapPixelW = mapImg.naturalWidth;
+    _mapPixelH = mapImg.naturalHeight;
+
     // Draw source image to an offscreen canvas for pixel sampling
     const offscreen = document.createElement('canvas');
-    offscreen.width = mapImg.naturalWidth;
-    offscreen.height = mapImg.naturalHeight;
+    offscreen.width = _mapPixelW;
+    offscreen.height = _mapPixelH;
     const offCtx = offscreen.getContext('2d');
     offCtx.drawImage(mapImg, 0, 0);
 
-    // Store offscreen context globally for re-sampling
-    window._mapCanvas = offscreen;
-    window._mapCtx = offCtx;
+    // Grab ALL pixel data at once (avoids per-pixel getImageData calls)
+    try {
+      _mapPixelData = offCtx.getImageData(0, 0, _mapPixelW, _mapPixelH).data;
+    } catch (e) {
+      // CORS blocks getImageData on file:// — generate synthetic strait
+      console.warn('Cannot read map pixels (CORS). Using procedural map.');
+      _mapPixelData = null;
+    }
 
     // Run boot sequence instead of immediately starting the game
     runBootSequence();
@@ -684,28 +697,50 @@
     canvas.width = cols * cellSize;
     canvas.height = rows * cellSize;
 
+    // Invalidate cached dither pattern (canvas resize resets context)
+    _ditherPattern = null;
+
     // Sample the map image to build isWater grid
-    if (!window._mapCtx) return;
-
-    const imgW = window._mapCanvas.width;
-    const imgH = window._mapCanvas.height;
-    const offCtx = window._mapCtx;
-
     isWater = [];
-    for (let row = 0; row < rows; row++) {
-      isWater[row] = [];
-      for (let col = 0; col < cols; col++) {
-        // Calculate the center pixel of the corresponding rectangle in the source image
-        const srcX = Math.floor((col + 0.5) * imgW / cols);
-        const srcY = Math.floor((row + 0.5) * imgH / rows);
 
-        const pixel = offCtx.getImageData(srcX, srcY, 1, 1).data;
-        const r = pixel[0];
-        const g = pixel[1];
-        const b = pixel[2];
-
-        // Water: blue channel > 120 AND blue > red AND blue > green
-        isWater[row][col] = (b > 120 && b > r && b > g);
+    if (_mapPixelData) {
+      // Use pre-grabbed pixel data (fast, no CORS issues)
+      for (let row = 0; row < rows; row++) {
+        isWater[row] = [];
+        for (let col = 0; col < cols; col++) {
+          const srcX = Math.floor((col + 0.5) * _mapPixelW / cols);
+          const srcY = Math.floor((row + 0.5) * _mapPixelH / rows);
+          const idx = (srcY * _mapPixelW + srcX) * 4;
+          const r = _mapPixelData[idx];
+          const g = _mapPixelData[idx + 1];
+          const b = _mapPixelData[idx + 2];
+          isWater[row][col] = (b > 120 && b > r && b > g);
+        }
+      }
+    } else {
+      // Fallback: procedural strait shape (when CORS blocks pixel reading)
+      // Creates a diagonal channel with islands, roughly matching the Strait of Hormuz
+      for (let row = 0; row < rows; row++) {
+        isWater[row] = [];
+        for (let col = 0; col < cols; col++) {
+          const nx = col / cols;  // 0-1
+          const ny = row / rows;  // 0-1
+          // Main channel: diagonal band from top-left to bottom-right
+          const channelCenter = 0.3 + nx * 0.4;
+          const channelWidth = 0.25 + nx * 0.15;
+          const dist = Math.abs(ny - channelCenter);
+          let water = dist < channelWidth;
+          // Add a peninsula from the bottom (like the real map)
+          if (nx > 0.3 && nx < 0.7 && ny > channelCenter + 0.05) {
+            const penDist = Math.sqrt(Math.pow((nx - 0.5) * 2, 2) + Math.pow((ny - 0.8) * 2, 2));
+            if (penDist < 0.35) water = false;
+          }
+          // Small islands
+          const island1 = Math.sqrt(Math.pow(nx - 0.25, 2) + Math.pow(ny - 0.15, 2));
+          const island2 = Math.sqrt(Math.pow(nx - 0.45, 2) + Math.pow(ny - 0.12, 2));
+          if (island1 < 0.04 || island2 < 0.03) water = false;
+          isWater[row][col] = water;
+        }
       }
     }
 
@@ -758,6 +793,7 @@
 
   // ── Render ─────────────────────────────────────────────────
   function render() {
+    if (!isWater.length || !revealed.length) return; // Not initialized yet
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     // 1. Draw map image scaled to fill canvas as base layer
@@ -918,13 +954,18 @@
       const bob = Math.sin(Date.now() / 300) * 2;
       const cs = cellSize;
 
+      // Highlight ring around ship tile
+      ctx.strokeStyle = '#ffcc00';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sx + 1, sy + 1, cs - 2, cs - 2);
+
       // Hull: dark gray rectangle, 80% width, 40% height, bottom-aligned
       const hullW = Math.floor(cs * 0.8);
       const hullH = Math.floor(cs * 0.4);
       const hullX = sx + Math.floor((cs - hullW) / 2);
       const hullY = sy + cs - hullH - Math.floor(cs * 0.08) + bob;
 
-      ctx.fillStyle = '#404040';
+      ctx.fillStyle = '#606060';
       ctx.fillRect(hullX, hullY, hullW, hullH);
 
       // Hull bottom edge (keel line)
@@ -1298,6 +1339,7 @@
   // ── Animation Loop ────────────────────────────────────────
   function animationLoop() {
     if (!animationRunning) return;
+    if (!bootComplete) { requestAnimationFrame(animationLoop); return; }
     render();
 
     // Subtle screen flicker: adjust opacity every ~100ms
@@ -1317,12 +1359,9 @@
     }
   }
 
-  // ── Canvas Click Handler (Left Click — Move Ship) ─────────
-  canvas.addEventListener('click', function (e) {
+  // ── Move Ship to Target Tile ──────────────────────────────
+  function moveShipTo(row, col) {
     if (gameOver || gameWon) return;
-
-    const col = Math.floor(e.offsetX / cellSize);
-    const row = Math.floor(e.offsetY / cellSize);
 
     // Bounds check
     if (row < 0 || row >= currentRows || col < 0 || col >= currentCols) return;
@@ -1368,6 +1407,13 @@
       triggerVictory();
       return;
     }
+  }
+
+  // ── Canvas Click Handler (Left Click — Move Ship) ─────────
+  canvas.addEventListener('click', function (e) {
+    const col = Math.floor(e.offsetX / cellSize);
+    const row = Math.floor(e.offsetY / cellSize);
+    moveShipTo(row, col);
   });
 
   // ── Canvas Right Click Handler (Flag Toggle) ──────────────
@@ -1449,6 +1495,22 @@
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
 
     switch (e.key) {
+      case 'ArrowUp':
+        e.preventDefault();
+        moveShipTo(shipRow - 1, shipCol);
+        break;
+      case 'ArrowDown':
+        e.preventDefault();
+        moveShipTo(shipRow + 1, shipCol);
+        break;
+      case 'ArrowLeft':
+        e.preventDefault();
+        moveShipTo(shipRow, shipCol - 1);
+        break;
+      case 'ArrowRight':
+        e.preventDefault();
+        moveShipTo(shipRow, shipCol + 1);
+        break;
       case 'n':
       case 'N':
         sampleAndRender();
